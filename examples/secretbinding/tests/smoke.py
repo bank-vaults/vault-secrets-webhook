@@ -30,8 +30,51 @@ def test(p, chart):
             "stringData": {"ORIGINAL_FIELD": "present"},
         }
     )
+    samples = Path(__file__).resolve().parents[1] / "samples"
+    p.k("apply", "-f", str(samples / "platform-profile.yaml"))
+    old_role = "auth/kubernetes-apps/role/sb-w-" + "0" * 24
+    old_acl = "sb-p-" + "a" * 32
+    fixture_policy = 'path "secret/data/sentinel" { capabilities = ["read"] }'
+    for policy in (old_acl, "sb-reloader-read"):
+        p.bao("policy", "write", policy, "-", data=fixture_policy)
+    p.bao(
+        "write",
+        old_role,
+        "bound_service_account_names=fixture",
+        "bound_service_account_namespaces=tenant-testy",
+        "token_policies=" + old_acl,
+    )
+
+    def platform_state():
+        return (
+            p.bao("policy", "read", "sb-reloader-read").stdout,
+            p.bao("policy", "read", old_acl).stdout,
+            json.loads(p.bao("read", "-format=json", old_role).stdout)["data"],
+            json.loads(p.bao("read", "-format=json", "auth/kubernetes-apps/role/testy-reader").stdout)[
+                "data"
+            ],
+        )
+
+    initial_state = platform_state()
     p.bao("kv", "put", "secret/testy/backend", "BACKEND_PROBE=one")
     p.bao("kv", "put", "secret/testy/shared", "SHARED_PROBE=two")
+
+    def record(path):
+        return json.loads(p.bao("kv", "get", "-format=json", path).stdout)["data"]
+
+    def existing_secret_version():
+        return p.k(
+            "-n",
+            ns,
+            "get",
+            "secret/testy-secrets",
+            "-o",
+            "jsonpath={.metadata.uid}/{.metadata.resourceVersion}",
+        ).stdout
+
+    before_backend = record("secret/testy/backend")
+    before_shared = record("secret/testy/shared")
+    before_secret = existing_secret_version()
     values = {"revision": "one"}
     p.install("testy", chart, ns, values)
 
@@ -75,7 +118,16 @@ else:
 """
         return (
             p.k(
-                "-n", ns, "exec", pod["metadata"]["name"], "--", "python3", "-c", code, expected, check=False
+                "-n",
+                ns,
+                "exec",
+                pod["metadata"]["name"],
+                "--",
+                "python3",
+                "-c",
+                code,
+                expected,
+                check=False,
             ).returncode
             == 0
         )
@@ -87,8 +139,14 @@ else:
     binding = yaml.safe_load((Path(__file__).resolve().parents[1] / "samples/backend.yaml").read_text())
     binding["spec"]["paths"].append("secret/other/api")
     p.apply(binding)
-    p.k("-n", ns, "wait", "--for=jsonpath={.status.conditions[0].reason}=AccessDenied",
-        "secretbinding/" + name, "--timeout=90s")
+    p.k(
+        "-n",
+        ns,
+        "wait",
+        "--for=jsonpath={.status.conditions[0].reason}=AccessDenied",
+        "secretbinding/" + name,
+        "--timeout=90s",
+    )
     assert probe("")
     binding["spec"]["paths"].pop()
     p.apply(binding)
@@ -103,7 +161,37 @@ else:
     p.bao("kv", "put", "secret/testy/shared", "SHARED_PROBE=three")
     p.wait(lambda: probe("three") and ready_pod("backend")["metadata"]["uid"] != original)
     assert ready_pod("celery")["metadata"]["uid"] == celery_uid
-    p.k("-n", ns, "delete", "secretbinding", name)
+
+    def deployment():
+        return json.loads(p.k("-n", ns, "get", "deploy", name, "-o", "json").stdout)
+
+    # The independent owner changes the template once. Reconciliation must add no further rollout.
+    patch = {
+        "spec": {
+            "template": {
+                "metadata": {
+                    "annotations": {
+                        "secrets-reloader.security.bank-vaults.io/reload-on-secret-change": None
+                    }
+                }
+            }
+        }
+    }
+    changed = json.loads(
+        p.k("-n", ns, "patch", "deploy", name, "--type=merge", "-p", json.dumps(patch), "-o", "json").stdout
+    )
+    p.k(
+        "-n",
+        ns,
+        "wait",
+        "--for=jsonpath={.status.conditions[0].reason}=AttachmentConflict",
+        "secretbinding/" + name,
+        "--timeout=90s",
+    )
+    time.sleep(17)
+    assert deployment()["metadata"]["generation"] == changed["metadata"]["generation"]
+    assert platform_state() == initial_state
+    p.k("-n", ns, "delete", "secretbinding", name, "--timeout=120s")
     p.wait(lambda: probe(""))
     dep = json.loads(p.k("-n", ns, "get", "deployment", name, "-o", "json").stdout)
     template = dep["spec"]["template"]
@@ -123,6 +211,12 @@ else:
         "--as=system:serviceaccount:bank-vaults-system:vault-secrets-reloader",
         check=False,
     ).returncode
+    assert platform_state() == initial_state
+    assert record("secret/testy/backend") == before_backend
+    shared = record("secret/testy/shared")
+    assert shared["metadata"]["version"] == before_shared["metadata"]["version"] + 1
+    assert shared["data"] == {"SHARED_PROBE": "three"}
+    assert existing_secret_version() == before_secret
     print(
         "Helm fixture: two KV records, Helm upgrade, selective rotation, detach and original envFrom.",
         flush=True,

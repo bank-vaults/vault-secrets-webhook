@@ -10,9 +10,6 @@ rules:
   - apiGroups: ['']
     resources: [namespaces]
     verbs: [list]
-  - apiGroups: [apps]
-    resources: [deployments]
-    verbs: [list]
   - apiGroups: [vault.security.bank-vaults.io]
     resources: [secretbindings]
     verbs: [list]
@@ -34,7 +31,13 @@ metadata: {name: secretbinding-accounts}
 rules:
   - apiGroups: ['']
     resources: [serviceaccounts]
-    verbs: [get, create]
+    verbs: [get]
+  - apiGroups: [vault.security.bank-vaults.io]
+    resources: [vaultinjectionprofiles]
+    verbs: [get]
+  - apiGroups: [vault.security.bank-vaults.io]
+    resources: [secretbindings]
+    verbs: [patch]
   - apiGroups: [apps]
     resources: [deployments]
     verbs: [get, patch, update]
@@ -63,21 +66,10 @@ spec:
           command: [python3, -EBs, /code/controller.py]
           envFrom:
             - configMapRef: {name: secretbinding-settings}
-          env:
-            - {name: BAO_CACERT, value: /ca/ca.crt}
-            - {name: BAO_JWT_FILE, value: /identity/token}
           volumeMounts:
             - {name: code, mountPath: /code, readOnly: true}
-            - {name: ca, mountPath: /ca, readOnly: true}
-            - {name: identity, mountPath: /identity, readOnly: true}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 200m, memory: 128Mi}}
       volumes:
         - name: code
           configMap: {name: secretbinding-code}
-        - name: ca
-          configMap: {name: secretbinding-ca}
-        - name: identity
-          projected:
-            sources:
-              - serviceAccountToken: {audience: secretbinding-controller, expirationSeconds: 600, path: token}

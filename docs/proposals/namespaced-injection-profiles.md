@@ -121,4 +121,4 @@ in the webhook repository. This test runs without a workload cluster or a Vault 
 
 ## Third-party charts with no Pod-template customization
 
-A separate [runnable SecretBinding experiment](../../examples/secretbinding/README.md) targets a Deployment by name and attaches secrets after a chart is installed. It exercises two logical KV paths, a Helm upgrade, selective rotation and removal. The example has its own provisioning controller and documents its additional trust requirements. Maintainers can evaluate workload attachment separately from provisioning Vault ACLs.
+A separate [runnable SecretBinding experiment](../../examples/secretbinding/README.md) targets a Deployment by name and attaches secrets after a chart is installed. It exercises two logical KV paths, a Helm upgrade, selective rotation and removal. The example controller attaches a platform-approved ServiceAccount and reads the same-name profile for path and reload approval. Backend roles and policies remain under platform management.

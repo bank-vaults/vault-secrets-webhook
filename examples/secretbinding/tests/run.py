@@ -39,7 +39,19 @@ def wait(check, timeout=120):
 
 def install(name, chart, namespace, values):
     run(
-        ["helm", "--kube-context", CONTEXT, "upgrade", "--install", name, chart, "-n", namespace, "-f", "-"],
+        [
+            "helm",
+            "--kube-context",
+            CONTEXT,
+            "upgrade",
+            "--install",
+            name,
+            chart,
+            "-n",
+            namespace,
+            "-f",
+            "-",
+        ],
         data=yaml.safe_dump(values),
     )
 
@@ -74,7 +86,11 @@ def rolebinding(ns):
                 "name": "secretbinding-accounts",
             },
             "subjects": [
-                {"kind": "ServiceAccount", "namespace": "bank-vaults-system", "name": "secretbinding-controller"}
+                {
+                    "kind": "ServiceAccount",
+                    "namespace": "bank-vaults-system",
+                    "name": "secretbinding-controller",
+                }
             ],
         }
     )
@@ -117,7 +133,14 @@ def setup():
             ]
         )
         k("create", "secret", "tls", "bao-tls", "--cert", cert, "--key", key, "-n", "bank-vaults-system")
-        k("create", "configmap", "secretbinding-ca", "--from-file=ca.crt=" + cert, "-n", "bank-vaults-system")
+        k(
+            "create",
+            "configmap",
+            "secretbinding-ca",
+            "--from-file=ca.crt=" + cert,
+            "-n",
+            "bank-vaults-system",
+        )
         k("create", "secret", "generic", "vault-ca", "--from-file=ca.crt=" + cert, "-n", "tenant-reports")
     listener = (
         'listener "tcp" { address="0.0.0.0:8200" tls_cert_file="/tls/tls.crt" tls_key_file="/tls/tls.key" }'
@@ -166,24 +189,26 @@ def setup():
     wait(lambda: bao("status", check=False).returncode == 0)
     bao("auth", "enable", "-path=kubernetes-apps", "kubernetes")
     bao("write", "auth/kubernetes-apps/config", "kubernetes_host=https://kubernetes.default.svc")
-    bao("policy", "write", "secretbinding-controller", "-", data=(BASE / "controller-policy.hcl").read_text())
+    rules = "\n".join(
+        f'path "secret/data/testy/{record}" {{ capabilities = ["read"] }}'
+        for record in ("backend", "shared")
+    )
+    bao("policy", "write", "testy-read", "-", data=rules)
     bao(
         "write",
-        "auth/kubernetes-apps/role/secretbinding-controller",
-        "bound_service_account_names=secretbinding-controller",
-        "bound_service_account_namespaces=bank-vaults-system",
-        "audience=secretbinding-controller",
-        "token_policies=secretbinding-controller",
-        "token_ttl=60s",
-        "token_max_ttl=60s",
-        "token_no_default_policy=true",
+        "auth/kubernetes-apps/role/testy-reader",
+        "bound_service_account_names=sb-w-testy-backend",
+        "bound_service_account_namespaces=tenant-testy",
+        "audience=https://kubernetes.default.svc.cluster.local",
+        "token_policies=testy-read",
     )
+    k("apply", "-f", str(BASE.parents[1] / "deploy/crds/vaultinjectionprofiles.yaml"))
     bao(
         "write",
         "auth/kubernetes-apps/role/apps-reloader",
         "bound_service_account_names=vault-secrets-reloader",
         "bound_service_account_namespaces=bank-vaults-system",
-        "token_policies=sb-reloader-read",
+        "token_policies=testy-read",
     )
     bao("kv", "put", "secret/reports/api", "PROBE=revision-a")
     bao("kv", "put", "secret/other/api", "PROBE=other")
@@ -196,7 +221,6 @@ def setup():
             "data": {
                 "BAO_ADDR": addr,
                 "WORKLOAD_TLS_SECRET": "vault-ca",
-                "BAO_AUDIENCE": "https://kubernetes.default.svc.cluster.local",
                 "BAO_AUTH_MOUNT": "kubernetes-apps",
             },
         }
@@ -260,7 +284,11 @@ def install_components():
                 "metadata": {"name": "reloader-ca"},
                 "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "reloader-ca"},
                 "subjects": [
-                    {"kind": "ServiceAccount", "name": "vault-secrets-reloader", "namespace": "bank-vaults-system"}
+                    {
+                        "kind": "ServiceAccount",
+                        "name": "vault-secrets-reloader",
+                        "namespace": "bank-vaults-system",
+                    }
                 ],
             }
         ),
@@ -278,7 +306,16 @@ def install_components():
         },
     }
     rendered = run(
-        ["helm", "template", "vault-secrets-reloader", RELOADER_CHART, "-n", "bank-vaults-system", "-f", "-"],
+        [
+            "helm",
+            "template",
+            "vault-secrets-reloader",
+            RELOADER_CHART,
+            "-n",
+            "bank-vaults-system",
+            "-f",
+            "-",
+        ],
         data=yaml.safe_dump(reloader_values),
     ).stdout
     for doc in yaml.safe_load_all(rendered):
@@ -293,6 +330,7 @@ def install_components():
                 }
             ]
         k("-n", "bank-vaults-system", "apply", "-f", "-", data=yaml.safe_dump(doc))
+
 
 if __name__ == "__main__":
     import smoke

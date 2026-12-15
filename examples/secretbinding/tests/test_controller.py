@@ -1,56 +1,73 @@
-"""Check the project boundary and incomplete Kubernetes snapshots."""
+"""Exercise platform grants and the controller's read-only reconciliation paths."""
 
-import os
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-with patch.dict(os.environ, BAO_AUDIENCE="test", BAO_AUTH_MOUNT="test"):
-    import controller
-
-
-def binding():
-    return {
-        "metadata": {"namespace": "tenant-reports", "name": "reports-api", "uid": "abcd1234" * 4},
-        "spec": {"workloadRef": {"kind": "Deployment", "name": "reports-api"}, "paths": ["secret/reports/api"]},
-    }
+import controller
 
 
 class ControllerTest(unittest.TestCase):
-    def test_namespace_owns_prefix(self):
-        obj = binding()
-        for owner in (None, "other", "*"):
-            self.assertIsNone(controller.describe(obj, {"tenant-reports": owner}))
-        for invalid in ("api", "secret/other/key", "secret/reports/../other", "secret/data/other/key", "*"):
-            obj["spec"]["paths"] = [invalid]
-            self.assertIsNone(controller.describe(obj, {"tenant-reports": "reports"}))
-
-    def test_new_binding_gets_new_policy(self):
-        obj = binding()
-        previous = controller.describe(obj, {"tenant-reports": "reports"})
-        obj["metadata"]["uid"] = "1234abcd" * 4
-        current = controller.describe(obj, {"tenant-reports": "reports"})
-        self.assertEqual(previous[0], current[0])
-        self.assertNotEqual(previous[1], current[1])
-        self.assertEqual(current[2], ["secret/data/reports/api"])
-
-    def test_incomplete_snapshot_preserves_backend(self):
-        kube, bao = Mock(), Mock()
-        kube.call.side_effect = [
-            {
-                "items": [
-                    {"metadata": {"name": "tenant-reports", "labels": {controller.PROJECT_LABEL: "reports"}}}
-                ]
+    def setUp(self):
+        self.binding = {
+            "apiVersion": "vault.security.bank-vaults.io/v1alpha1",
+            "metadata": {
+                "namespace": "tenant-demo",
+                "name": "backend",
+                "uid": "1",
+                "generation": 2,
+                "resourceVersion": "9",
             },
-            {"items": [binding()]},
-            TimeoutError(),
-        ]
-        with self.assertRaises(TimeoutError):
-            controller.reconcile(kube, bao)
-        bao.call.assert_not_called()
+            "spec": {
+                "workloadRef": {"kind": "Deployment", "name": "backend"},
+                "paths": ["secret/demo/api"],
+            },
+        }
+        self.profile = {
+            "metadata": {},
+            "spec": {"serviceAccountName": "sb-w-api", "role": "reader", "paths": ["secret/data/demo/api"]},
+        }
 
+    def test_platform_approves_paths_and_reload(self):
+        check = controller.approved_paths
+        self.assertEqual(check(self.binding, "demo", self.profile), ["secret/data/demo/api"])
+        for project, profile in [(None, self.profile), ("other", self.profile), ("demo", None)]:
+            self.assertIsNone(check(self.binding, project, profile))
+        self.binding["spec"]["paths"] = ["secret/demo/sibling"]
+        self.assertIsNone(check(self.binding, "demo", self.profile))
+        self.binding["spec"].update(paths=["secret/demo/api"], reloadOnChange=True)
+        self.assertIsNone(check(self.binding, "demo", self.profile))
+        self.profile["spec"]["allowReload"] = True
+        self.assertIsNotNone(check(self.binding, "demo", self.profile))
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_empty_cluster_has_zero_writes(self):
+        kube = Mock()
+        kube.call.return_value = {"items": []}
+        controller.reconcile(kube)
+        self.assertEqual([c.args[0] for c in kube.call.call_args_list], ["GET", "GET"])
+
+    def test_steady_state_has_zero_writes(self):
+        kube = Mock()
+        self.binding["metadata"]["finalizers"] = [controller.FINALIZER]
+        dep = {"metadata": {"uid": "d"}}
+        self.binding["status"] = {
+            "observedGeneration": 2,
+            "attachedDeploymentUID": "d",
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "reason": "AccessConfigured",
+                    "message": "AccessConfigured",
+                    "lastTransitionTime": "2026-01-01T00:00:00Z",
+                }
+            ],
+        }
+        kube.call.side_effect = [dep, self.profile, {"metadata": {}}, None, None]
+        with patch("workload.annotations", return_value={}), patch(
+            "workload.plan", return_value=(None, None)
+        ):
+            controller.reconcile_binding(kube, self.binding, "demo")
+        self.assertTrue(all(c.args[0] == "GET" for c in kube.call.call_args_list))

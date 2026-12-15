@@ -29,113 +29,88 @@ def annotations(identity, paths, reload):
     return {**{PREFIX + k: v for k, v in settings.items()}, RELOAD: str(reload).lower()}
 
 
-def plan(deploy, desired):
-    """Return a narrow merge patch or a conflict without claiming Helm's fields."""
+def plan(deploy, uid, desired, account_name, remembered=False):
+    """Three-way comparison against the last attachment, guarded by resourceVersion."""
     meta = deploy["metadata"]
     template = deploy["spec"]["template"]
+    pod_meta = template["metadata"]
+    ann = pod_meta.get("annotations", {})
+    labels = pod_meta.get("labels", {})
     spec = template["spec"]
-    tm = template["metadata"]
-    labels = tm.get("labels", {})
-    ann = tm.get("annotations", {})
-    identity = account(meta["namespace"], meta["name"])
     sa = spec.get("serviceAccountName")
     stamp = meta.get("annotations", {}).get(TRACK)
-    try:
-        previous = json.loads(stamp) if stamp is not None else {}
-    except (ValueError, TypeError):
-        return None, "AttachmentConflict"
-    if not isinstance(previous, dict) or (stamp is not None and not previous):
-        return None, "AttachmentConflict"
-    if previous and set(previous) != {"annotations", "sa"}:
-        return None, "AttachmentConflict"
-    old = previous.get("annotations", {})
-    allowed = {
-        PREFIX + k
-        for k in (
-            "vault-addr",
-            "vault-auth-method",
-            "vault-path",
-            "vault-role",
-            "vault-skip-verify",
-            "vault-env-from-path",
-            "vault-tls-secret",
-            "vault-namespace",
-        )
-    } | {RELOAD}
-    if (
-        not isinstance(old, dict)
-        or not all(isinstance(v, str) for v in old.values())
-        or set(old) - allowed
-        or previous.get("sa") not in (None, "default")
-    ):
-        return None, "AttachmentConflict"
-
-    if desired is not None and any(
-        key in ann for key in (
+    managed = {
+        k: v
+        for k, v in ann.items()
+        if k.startswith((PREFIX, "secrets-webhook.security.bank-vaults.io/"))
+        or k
+        in (
+            RELOAD,
             "vault.security.bank-vaults.io/injection-profile",
             "vault.security.bank-vaults.io/reload-on-change",
         )
-    ):
+    }
+    previous = None
+    if stamp is not None:
+        try:
+            previous = json.loads(stamp)
+        except (ValueError, TypeError):
+            return None, "AttachmentConflict"
+        if (
+            not isinstance(previous, dict)
+            or set(previous) != {"uid", "account", "originalAccount", "annotations"}
+            or previous.get("uid") != uid
+            or previous.get("originalAccount") not in (None, "default")
+            or not isinstance(previous.get("account"), str)
+            or not previous["account"].startswith("sb-w-")
+            or not isinstance(previous.get("annotations"), dict)
+        ):
+            return None, "AttachmentConflict"
+    elif remembered and desired is not None:
         return None, "AttachmentConflict"
+    patch_meta = {"resourceVersion": meta["resourceVersion"]}
     if desired is None:
         if not previous:
             return None, None
-        change = {k: None for k, v in old.items() if ann.get(k) == v}
-        pod = {"metadata": {"annotations": change}}
+        # Release only fields that still have our recorded value.
+        remove = {k: None for k, v in managed.items() if previous["annotations"].get(k) == v}
+        pod = {"metadata": {"annotations": remove}}
         if labels.get("vault-injection") == "enabled":
             pod["metadata"]["labels"] = {"vault-injection": None}
-        if sa == identity:
-            pod["spec"] = {"serviceAccountName": previous["sa"], "serviceAccount": None}
-        return {
-            "metadata": {
-                "resourceVersion": meta["resourceVersion"],
-                "labels": {OWNER: None},
-                "annotations": {TRACK: None},
-            },
-            "spec": {"template": pod},
-        }, None
-
-    # A chart may preconfigure all injection fields for first-start admission.
-    if (
-        not previous
-        and sa == identity
-        and labels.get("vault-injection") == "enabled"
-        and {k: v for k, v in ann.items() if k.startswith(PREFIX) or k == RELOAD} == desired
-    ):
-        return None, None
-    if (
-        sa not in (None, "default", identity if previous else None)
-        or spec.get("automountServiceAccountToken") is False
-    ):
+        if sa == previous["account"]:
+            pod["spec"] = {"serviceAccountName": previous["originalAccount"], "serviceAccount": None}
+        patch_meta["annotations"] = {TRACK: None}
+        return {"metadata": patch_meta, "spec": {"template": pod}}, None
+    if spec.get("automountServiceAccountToken") is False:
         return None, "ServiceAccountConflict"
-    if not previous and (
-        "vault-injection" in labels or any(k.startswith(PREFIX) or k == RELOAD for k in ann)
-    ):
-        return None, "AttachmentConflict"
-    if any(v != desired.get(k) and v != old.get(k) for k, v in ann.items() if k in allowed):
-        return None, "AttachmentConflict"
-    record = json.dumps(
-        {"annotations": desired, "sa": previous.get("sa") if previous else sa}, sort_keys=True
-    )
-    if (
-        sa == identity
-        and labels.get("vault-injection") == "enabled"
-        and record == stamp
-        and meta.get("labels", {}).get(OWNER) == "true"
-        and all(ann.get(k) == v for k, v in desired.items())
-    ):
-        return None, None
-    diff = {**{k: None for k in old if k not in desired}, **desired}
+    if previous:
+        if (
+            sa != previous["account"]
+            or managed != previous["annotations"]
+            or labels.get("vault-injection") != "enabled"
+        ):
+            return None, "AttachmentConflict"
+        if managed == desired and sa == account_name:
+            return None, None
+    else:
+        if sa not in (None, "default"):
+            return None, "ServiceAccountConflict"
+        if managed or "vault-injection" in labels or OWNER in meta.get("labels", {}):
+            return None, "AttachmentConflict"
+    record = {
+        "uid": uid,
+        "account": account_name,
+        "annotations": desired,
+        "originalAccount": previous["originalAccount"] if previous else sa,
+    }
+    patch_meta["annotations"] = {TRACK: json.dumps(record, sort_keys=True)}
+    changes = {**{k: None for k in managed if k not in desired}, **desired}
     return {
-        "metadata": {
-            "resourceVersion": meta["resourceVersion"],
-            "labels": {OWNER: "true"},
-            "annotations": {TRACK: record},
-        },
+        "metadata": patch_meta,
         "spec": {
             "template": {
-                "metadata": {"labels": {"vault-injection": "enabled"}, "annotations": diff},
-                "spec": {"serviceAccountName": identity},
+                "metadata": {"labels": {"vault-injection": "enabled"}, "annotations": changes},
+                "spec": {"serviceAccountName": account_name},
             }
         },
     }, None
@@ -160,7 +135,9 @@ def permission(kube, binding, identity, enabled):
             "resourceNames": [meta["name"]],
         }
     ]
-    subjects = [{"kind": "ServiceAccount", "name": "vault-secrets-reloader", "namespace": "bank-vaults-system"}]
+    subjects = [
+        {"kind": "ServiceAccount", "name": "vault-secrets-reloader", "namespace": "bank-vaults-system"}
+    ]
     items = [
         ("roles", "Role", {"rules": rules}),
         ("rolebindings", "RoleBinding", {"roleRef": role, "subjects": subjects}),
@@ -170,7 +147,8 @@ def permission(kube, binding, identity, enabled):
         obj = kube.call("GET", base + "/" + identity, missing=True)
         if obj:
             if not any(
-                all(r.get(k) == v for k, v in ref.items()) for r in obj["metadata"].get("ownerReferences", [])
+                all(r.get(k) == v for k, v in ref.items())
+                for r in obj["metadata"].get("ownerReferences", [])
             ):
                 return False
             if not enabled:
