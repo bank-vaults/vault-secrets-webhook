@@ -38,6 +38,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/bank-vaults/vault-secrets-webhook/pkg/common"
@@ -45,6 +46,7 @@ import (
 
 type MutatingWebhook struct {
 	k8sClient kubernetes.Interface
+	profiles  dynamic.NamespaceableResourceInterface
 	namespace string
 	registry  ImageRegistry
 	logger    *slog.Logger
@@ -54,6 +56,12 @@ func (mw *MutatingWebhook) VaultSecretsMutator(ctx context.Context, ar *model.Ad
 	vaultConfig, err := parseVaultConfig(obj, ar)
 	if err != nil {
 		return &mutating.MutatorResult{}, err
+	}
+
+	if pod, ok := obj.(*corev1.Pod); ok {
+		if err := mw.applyInjectionProfile(ctx, ar.Namespace, pod, &vaultConfig); err != nil {
+			return nil, err
+		}
 	}
 
 	if vaultConfig.Skip {

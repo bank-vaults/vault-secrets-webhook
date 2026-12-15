@@ -33,6 +33,7 @@ import (
 	"github.com/spf13/viper"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	kubernetesConfig "sigs.k8s.io/controller-runtime/pkg/client/config"
@@ -42,15 +43,6 @@ import (
 
 func init() {
 	webhook.SetConfigDefaults()
-}
-
-func newK8SClient() (kubernetes.Interface, error) {
-	kubeConfig, err := kubernetesConfig.GetConfig()
-	if err != nil {
-		return nil, err
-	}
-
-	return kubernetes.NewForConfig(kubeConfig)
 }
 
 func healthzHandler(w http.ResponseWriter, _ *http.Request) {
@@ -134,7 +126,12 @@ func main() {
 		slog.SetDefault(logger)
 	}
 
-	k8sClient, err := newK8SClient()
+	kubeConfig, err := kubernetesConfig.GetConfig()
+	if err != nil {
+		logger.Error("cannot load Kubernetes configuration", "error", err)
+		os.Exit(1)
+	}
+	k8sClient, err := kubernetes.NewForConfig(kubeConfig)
 	if err != nil {
 		logger.Error(fmt.Errorf("error creating k8s client: %w", err).Error())
 		os.Exit(1)
@@ -146,6 +143,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	if viper.GetBool("injection_profiles_enabled") {
+		profileClient, err := dynamic.NewForConfig(kubeConfig)
+		if err != nil {
+			logger.Error("cannot initialize profile client", "error", err)
+			os.Exit(1)
+		}
+		mutatingWebhook.EnableInjectionProfiles(profileClient)
+	}
 	whLogger := webhook.NewWhLogger(logger)
 
 	mutator := webhook.ErrorLoggerMutator(mutatingWebhook.VaultSecretsMutator, whLogger)

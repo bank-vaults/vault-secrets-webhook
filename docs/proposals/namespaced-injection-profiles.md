@@ -87,3 +87,34 @@ that resource consume a profile reference, or could its controller observe the
 workload opt-in directly? Either approach should let operators declare the
 approved paths once. Maintainer feedback on ownership of the API and integration
 with the reloader would help settle this before implementing the CRD.
+
+## Trying the implementation locally
+
+Install the CRD from `deploy/crds/vaultinjectionprofiles.yaml` before creating a
+profile. The CRD lifecycle is owned by the platform. Enable the webhook with
+`injectionProfiles.enabled=true` and `podsFailurePolicy=Fail` on a release using
+an image built from this branch. Scope the webhook to participating namespaces.
+Use an HTTPS Vault endpoint and Kubernetes auth mount in the webhook's default
+configuration. Grant the application's Vault role to the named ServiceAccount
+in the profile's namespace. The namespace admission selector and profile write
+permissions should be platform-managed.
+
+The companion reloader patch is based on PR #726. It uses that operator's
+existing per-namespace opt-in (`VaultReloader/default` and its RoleBinding).
+Set `namespaced.profileReloaderRole` to a platform-provisioned Vault role bound
+to the **controller's** ServiceAccount. Configure both components for the same
+backend, Vault namespace and Kubernetes auth mount. Give the controller role
+read access to KV v2 metadata for approved paths. It uses its own CA configuration.
+A previously released reloader does not resolve these profile references.
+
+The webhook reads the profile at Pod admission. The reloader checks the current
+profile when reconciling and again before patching a workload. A profile edit
+that changes paths establishes a new polling baseline. To apply changed paths
+to running processes immediately, roll out the Deployment. A version change
+on an existing subscribed path requests a rollout. Revoking reload permission
+or deleting the profile drops the subscription on reconciliation.
+
+Run `go test ./...` in each repository. To exercise CRD registration and Pod
+admission against an isolated API server, set `KUBEBUILDER_ASSETS` to an envtest
+binary directory and run `go test -tags integration -run TestNamespacedProfileAdmission .`
+in the webhook repository. This test runs without a workload cluster or a Vault token.
