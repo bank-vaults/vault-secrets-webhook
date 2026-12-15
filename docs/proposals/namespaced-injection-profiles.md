@@ -118,3 +118,7 @@ Run `go test ./...` in each repository. To exercise CRD registration and Pod
 admission against an isolated API server, set `KUBEBUILDER_ASSETS` to an envtest
 binary directory and run `go test -tags integration -run TestNamespacedProfileAdmission .`
 in the webhook repository. This test runs without a workload cluster or a Vault token.
+
+## Third-party charts with no Pod-template customization
+
+A separate [runnable SecretBinding experiment](../../examples/secretbinding/README.md) targets a Deployment by name and attaches secrets after a chart is installed. It exercises two logical KV paths, a Helm upgrade, selective rotation and removal. The example has its own provisioning controller and documents its additional trust requirements. Maintainers can evaluate workload attachment separately from provisioning Vault ACLs.

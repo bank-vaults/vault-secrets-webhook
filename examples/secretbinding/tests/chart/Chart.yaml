@@ -1,0 +1,4 @@
+---
+apiVersion: v2
+name: third-party-fixture
+version: 0.1.0

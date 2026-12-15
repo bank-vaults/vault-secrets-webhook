@@ -1,0 +1,47 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: secretbinding-generated-rbac}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, DELETE]
+        resources: [roles, rolebindings]
+  matchConditions:
+    - name: controller
+      expression: request.userInfo.username == 'system:serviceaccount:bank-vaults-system:secretbinding-controller'
+  variables:
+    - name: item
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: >-
+        variables.item.metadata.name.matches('^sb-w-[0-9a-f]{24}$') &&
+        has(variables.item.metadata.ownerReferences) && variables.item.metadata.ownerReferences.size() == 1 &&
+        variables.item.metadata.ownerReferences[0].apiVersion == 'vault.security.bank-vaults.io/v1alpha1' &&
+        variables.item.metadata.ownerReferences[0].kind == 'SecretBinding'
+      message: Generated RBAC must belong to a SecretBinding
+    - expression: >-
+        request.resource.resource != 'roles' ||
+        (has(variables.item.rules) && variables.item.rules.size() == 1 &&
+        variables.item.rules[0].apiGroups == ['apps'] && variables.item.rules[0].resources == ['deployments'] &&
+        variables.item.rules[0].verbs == ['update'] &&
+        variables.item.rules[0].resourceNames == [variables.item.metadata.ownerReferences[0].name] &&
+        !has(variables.item.rules[0].nonResourceURLs))
+      message: The Role may update only the named Deployment
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        (variables.item.roleRef.apiGroup == 'rbac.authorization.k8s.io' &&
+        variables.item.roleRef.kind == 'Role' && variables.item.roleRef.name == variables.item.metadata.name &&
+        variables.item.subjects.size() == 1 && variables.item.subjects[0].kind == 'ServiceAccount' &&
+        variables.item.subjects[0].name == 'vault-secrets-reloader' && variables.item.subjects[0].namespace == 'bank-vaults-system')
+      message: Only the Reloader ServiceAccount may receive the role
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: secretbinding-generated-rbac}
+spec:
+  policyName: secretbinding-generated-rbac
+  validationActions: [Deny]
