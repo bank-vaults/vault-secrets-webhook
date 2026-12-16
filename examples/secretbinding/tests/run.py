@@ -309,6 +309,7 @@ def install_components():
         [
             "helm",
             "template",
+            "--skip-tests",
             "vault-secrets-reloader",
             RELOADER_CHART,
             "-n",

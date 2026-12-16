@@ -81,6 +81,24 @@ class AttachmentTest(unittest.TestCase):
                     (None, "AttachmentConflict"),
                 )
 
+    def test_missing_stamp_blocks_detach_and_revocation(self):
+        obj = self.attached()
+        del obj["metadata"]["annotations"][workload.TRACK]
+        for field in ("account", "label", "annotations"):
+            with self.subTest(field=field):
+                dep = deepcopy(obj)
+                template = dep["spec"]["template"]
+                if field != "account":
+                    template["spec"].pop("serviceAccountName")
+                if field != "label":
+                    template["metadata"]["labels"].pop("vault-injection")
+                if field != "annotations":
+                    template["metadata"].pop("annotations")
+                self.assertEqual(
+                    workload.plan(dep, self.uid, None, None, remembered=True),
+                    (None, "AttachmentConflict"),
+                )
+
     def test_detach_preserves_foreign_values(self):
         obj = self.attached()
         template = obj["spec"]["template"]

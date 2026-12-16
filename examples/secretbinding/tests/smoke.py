@@ -191,7 +191,22 @@ else:
     time.sleep(17)
     assert deployment()["metadata"]["generation"] == changed["metadata"]["generation"]
     assert platform_state() == initial_state
-    p.k("-n", ns, "delete", "secretbinding", name, "--timeout=120s")
+    # Simulate a chart dropping the ownership annotation before deletion.
+    tracker = "vault.security.bank-vaults.io/attachment"
+    stamp = deployment()["metadata"]["annotations"][tracker]
+    p.k("-n", ns, "annotate", "deployment", name, tracker + "-")
+    p.k("-n", ns, "delete", "secretbinding", name, "--wait=false")
+    time.sleep(17)
+    pending = json.loads(p.k("-n", ns, "get", "secretbinding", name, "-o", "json").stdout)
+    assert pending["metadata"]["deletionTimestamp"]
+    assert "vault.security.bank-vaults.io/detach" in pending["metadata"]["finalizers"]
+    assert pending["status"]["conditions"][0]["reason"] == "AttachmentConflict"
+    # Removing a Deployment annotation can itself increment generation.
+    current = deployment()
+    assert tracker not in current["metadata"].get("annotations", {})
+    assert current["spec"] == changed["spec"]
+    p.k("-n", ns, "annotate", "deployment", name, tracker + "=" + stamp)
+    p.k("-n", ns, "wait", "--for=delete", "secretbinding/" + name, "--timeout=120s")
     p.wait(lambda: probe(""))
     dep = json.loads(p.k("-n", ns, "get", "deployment", name, "-o", "json").stdout)
     template = dep["spec"]["template"]

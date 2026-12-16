@@ -66,7 +66,11 @@ def plan(deploy, uid, desired, account_name, remembered=False):
             or not isinstance(previous.get("annotations"), dict)
         ):
             return None, "AttachmentConflict"
-    elif remembered and desired is not None:
+    elif remembered and (
+        desired is not None or managed or "vault-injection" in labels or (sa or "").startswith("sb-w-")
+    ):
+        # A clean template can be a retry after detach succeeded but finalization failed.
+        # Without the ownership record we cannot safely release any remaining fields.
         return None, "AttachmentConflict"
     patch_meta = {"resourceVersion": meta["resourceVersion"]}
     if desired is None:

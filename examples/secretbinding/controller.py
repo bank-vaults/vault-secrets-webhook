@@ -1,12 +1,13 @@
 """Experimental SecretBinding reconciler. Run one active instance per cluster."""
 
 import datetime
+from http.client import HTTPException
 import json
 from pathlib import Path
 import ssl
 import sys
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler, Request
 
 import workload
@@ -15,6 +16,7 @@ API = "/apis/vault.security.bank-vaults.io/v1alpha1"
 SA = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 PROJECT_LABEL = "vault.security.bank-vaults.io/project"
 FINALIZER = "vault.security.bank-vaults.io/detach"
+API_ERRORS = (OSError, HTTPException, ValueError)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -45,6 +47,7 @@ class Client:
                 raw = response.read()
                 return json.loads(raw) if raw else {}
         except HTTPError as exc:
+            exc.close()
             if missing and exc.code == 404:
                 return None
             raise
@@ -146,7 +149,11 @@ def reconcile_binding(kube, binding, project):
                 attach = True
             else:
                 reason = "WaitingForServiceAccount"
-        patch, conflict = workload.plan(deploy, uid, desired, account, remembered == target_uid)
+        # A Deployment patch can succeed just before the first status write fails.
+        unconfirmed_detach = not attach and not remembered and FINALIZER in finalizers
+        patch, conflict = workload.plan(
+            deploy, uid, desired, account, remembered == target_uid or unconfirmed_detach
+        )
         if conflict:
             if FINALIZER in finalizers:
                 workload.permission(kube, binding, workload.account(ns, name), False)
@@ -184,24 +191,37 @@ def reconcile(kube):
     for binding in kube.call("GET", API + "/secretbindings")["items"]:
         try:
             reconcile_binding(kube, binding, owners.get(binding["metadata"]["namespace"]))
-        except HTTPError as exc:
-            if exc.code == 403:
+        except API_ERRORS as exc:
+            code = getattr(exc, "code", None)
+            if code in (404, 409):
+                continue
+            meta = binding["metadata"]
+            reason = "NamespacePermissionDenied" if code == 403 else "ReconcileFailed"
+            print(meta["namespace"], meta["name"], reason, type(exc).__name__, code, file=sys.stderr)
+            try:
                 status(
                     kube,
                     binding,
                     False,
-                    "NamespacePermissionDenied",
+                    reason,
                     binding.get("status", {}).get("attachedDeploymentUID"),
                 )
-            elif exc.code not in (404, 409):
-                raise
+            except API_ERRORS as status_error:
+                # Status writes can fail for the same reason as the initial request.
+                print(
+                    meta["namespace"],
+                    meta["name"],
+                    "StatusUpdateFailed",
+                    type(status_error).__name__,
+                    file=sys.stderr,
+                )
 
 
 if __name__ == "__main__":
     while True:
         try:
             reconcile(kubernetes())
-        except (HTTPError, URLError, TimeoutError, ValueError, OSError) as exc:
+        except API_ERRORS as exc:
             print(
                 "Reconciliation failed",
                 type(exc).__name__,
