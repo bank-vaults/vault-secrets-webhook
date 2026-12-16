@@ -1,0 +1,12 @@
+---
+apiVersion: vault.security.bank-vaults.io/v1alpha1
+kind: SecretBinding
+metadata:
+  name: testy-celery
+  namespace: tenant-testy
+spec:
+  workloadRef:
+    kind: Deployment
+    name: testy-celery
+  paths:
+    - secret/testy/celery

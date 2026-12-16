@@ -1,0 +1,27 @@
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: secretbinding-injected-pods}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    - name: uses-managed-account
+      expression: has(object.spec.serviceAccountName) && object.spec.serviceAccountName.startsWith('sb-w-')
+  validations:
+    - expression: >-
+        has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.name == 'copy-vault-env') &&
+        object.spec.containers.all(c, has(c.command) && size(c.command) > 0 && c.command[0] == '/vault/vault-env')
+      message: Managed ServiceAccounts require vault-env in every regular container
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: secretbinding-injected-pods}
+spec:
+  policyName: secretbinding-injected-pods
+  validationActions: [Deny]

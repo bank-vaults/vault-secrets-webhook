@@ -1,0 +1,14 @@
+---
+apiVersion: vault.security.bank-vaults.io/v1alpha1
+kind: SecretBinding
+metadata:
+  name: testy-backend
+  namespace: tenant-testy
+spec:
+  workloadRef:
+    kind: Deployment
+    name: testy-backend
+  paths:
+    - secret/testy/backend
+    - secret/testy/shared
+  reloadOnChange: true

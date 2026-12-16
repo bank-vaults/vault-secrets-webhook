@@ -123,6 +123,7 @@ The following table lists the configurable parameters of the Helm chart.
 | `webhookClientConfig.url` | string | `"https://example.com"` | Set the url how the webhook should be contacted, including the protocol |
 | `vaultEnv.repository` | string | `"ghcr.io/bank-vaults/vault-env"` | Container image repo that contains the vault-env container |
 | `vaultEnv.tag` | string | `"v1.23.0"` | Container image tag for the vault-env container |
+| `injectionProfiles.enabled` | bool | `false` | Enable lookups of platform-managed VaultInjectionProfile resources |
 | `env` | object | `{}` | Custom environment variables available to webhook |
 | `envRaw` | object | `{}` | Raw extra environment variables |
 | `initContainers` | list | `[]` | Containers to run before the webhook containers are started |

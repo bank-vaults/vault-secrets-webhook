@@ -1,3 +1,6 @@
+{{- if and .Values.injectionProfiles.enabled (ne .Values.podsFailurePolicy "Fail") }}
+{{- fail "injectionProfiles.enabled requires podsFailurePolicy=Fail for selected namespaces" }}
+{{- end }}
 {{- $tlsCrt := "" }}
 {{- $tlsKey := "" }}
 {{- $caCrt := "" }}

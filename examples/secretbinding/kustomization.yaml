@@ -1,0 +1,12 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - crd.yaml
+  - admission.yaml
+  - rbac-admission.yaml
+  - platform.yaml
+configMapGenerator:
+  - name: secretbinding-code
+    namespace: bank-vaults-system
+    files: [controller.py, workload.py]

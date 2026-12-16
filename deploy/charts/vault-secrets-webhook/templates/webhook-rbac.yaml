@@ -23,6 +23,11 @@ kind: ClusterRole
 metadata:
   name: {{ template "vault-secrets-webhook.fullname" . }}
 rules:
+{{- if .Values.injectionProfiles.enabled }}
+  - apiGroups: ["vault.security.bank-vaults.io"]
+    resources: ["vaultinjectionprofiles"]
+    verbs: ["get"]
+{{- end }}
   - apiGroups:
       - ""
     resources:

@@ -75,6 +75,10 @@ vaultEnv:
   # -- Container image tag for the vault-env container
   tag: "v1.23.0"
 
+injectionProfiles:
+  # -- Enable lookups of platform-managed VaultInjectionProfile resources
+  enabled: false
+
 # -- Custom environment variables available to webhook
 env: {}
   ## -- Vault image

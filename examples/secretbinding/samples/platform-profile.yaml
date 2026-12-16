@@ -1,0 +1,19 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sb-w-testy-backend
+  namespace: tenant-testy
+---
+apiVersion: vault.security.bank-vaults.io/v1alpha1
+kind: VaultInjectionProfile
+metadata:
+  name: testy-backend
+  namespace: tenant-testy
+spec:
+  serviceAccountName: sb-w-testy-backend
+  role: testy-reader
+  paths:
+    - secret/data/testy/backend
+    - secret/data/testy/shared
+  allowReload: true
