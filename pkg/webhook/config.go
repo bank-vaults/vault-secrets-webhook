@@ -418,18 +418,6 @@ func parseVaultConfig(obj metav1.Object, ar *model.AdmissionReview) (VaultConfig
 		vaultConfig.CtInjectInInitcontainers = false
 	}
 
-	if val, err := resource.ParseQuantity(viper.GetString("VAULT_ENV_CPU_REQUEST")); err == nil {
-		vaultConfig.EnvCPURequest = val
-	} else {
-		vaultConfig.EnvCPURequest = resource.MustParse("100m")
-	}
-
-	if val, err := resource.ParseQuantity(viper.GetString("VAULT_ENV_MEMORY_REQUEST")); err == nil {
-		vaultConfig.EnvMemoryRequest = val
-	} else {
-		vaultConfig.EnvMemoryRequest = resource.MustParse("256Mi")
-	}
-
 	if val, err := resource.ParseQuantity(viper.GetString("VAULT_ENV_CPU_LIMIT")); err == nil {
 		vaultConfig.EnvCPULimit = val
 	} else {
@@ -440,6 +428,18 @@ func parseVaultConfig(obj metav1.Object, ar *model.AdmissionReview) (VaultConfig
 		vaultConfig.EnvMemoryLimit = val
 	} else {
 		vaultConfig.EnvMemoryLimit = resource.MustParse("256Mi")
+	}
+
+	if val, err := resource.ParseQuantity(viper.GetString("VAULT_ENV_CPU_REQUEST")); err == nil {
+		vaultConfig.EnvCPURequest = val
+	} else {
+		vaultConfig.EnvCPURequest = defaultRequest("100m", vaultConfig.EnvCPULimit)
+	}
+
+	if val, err := resource.ParseQuantity(viper.GetString("VAULT_ENV_MEMORY_REQUEST")); err == nil {
+		vaultConfig.EnvMemoryRequest = val
+	} else {
+		vaultConfig.EnvMemoryRequest = defaultRequest("256Mi", vaultConfig.EnvMemoryLimit)
 	}
 
 	if val, ok := annotations[common.MutateProbesAnnotation]; ok {
@@ -458,6 +458,16 @@ func parseVaultConfig(obj metav1.Object, ar *model.AdmissionReview) (VaultConfig
 	vaultConfig.Token = viper.GetString("vault_token")
 
 	return vaultConfig, nil
+}
+
+// defaultRequest caps a default at the limit, a request above it makes the API server reject the pod.
+func defaultRequest(value string, limit resource.Quantity) resource.Quantity {
+	request := resource.MustParse(value)
+	if request.Cmp(limit) > 0 {
+		return limit
+	}
+
+	return request
 }
 
 func getPullPolicy(pullPolicyStr string) corev1.PullPolicy {

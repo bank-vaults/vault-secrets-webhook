@@ -192,3 +192,49 @@ func TestParseVaultConfigRejectsObjectAddr(t *testing.T) {
 		})
 	}
 }
+
+func TestParseVaultConfigDefaultRequestsStayWithinLimits(t *testing.T) {
+	tests := map[string]struct {
+		env               map[string]string
+		wantCPURequest    string
+		wantMemoryRequest string
+	}{
+		"defaults": {
+			wantCPURequest:    "100m",
+			wantMemoryRequest: "256Mi",
+		},
+		"lower limits cap the default requests": {
+			env:               map[string]string{"VAULT_ENV_CPU_LIMIT": "50m", "VAULT_ENV_MEMORY_LIMIT": "128Mi"},
+			wantCPURequest:    "50m",
+			wantMemoryRequest: "128Mi",
+		},
+		"higher limits leave the default requests": {
+			env:               map[string]string{"VAULT_ENV_CPU_LIMIT": "1", "VAULT_ENV_MEMORY_LIMIT": "512Mi"},
+			wantCPURequest:    "100m",
+			wantMemoryRequest: "256Mi",
+		},
+		"configured requests are kept": {
+			env: map[string]string{
+				"VAULT_ENV_CPU_REQUEST": "20m", "VAULT_ENV_CPU_LIMIT": "50m",
+				"VAULT_ENV_MEMORY_REQUEST": "64Mi", "VAULT_ENV_MEMORY_LIMIT": "128Mi",
+			},
+			wantCPURequest:    "20m",
+			wantMemoryRequest: "64Mi",
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			for key, value := range tt.env {
+				viper.Set(key, value)
+			}
+			t.Cleanup(viper.Reset)
+
+			vaultConfig, err := parseVaultConfig(&corev1.Pod{}, &model.AdmissionReview{})
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantCPURequest, vaultConfig.EnvCPURequest.String())
+			assert.Equal(t, tt.wantMemoryRequest, vaultConfig.EnvMemoryRequest.String())
+		})
+	}
+}
