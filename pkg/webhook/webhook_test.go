@@ -15,10 +15,12 @@
 package webhook
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -235,6 +237,84 @@ func TestParseVaultConfigDefaultRequestsStayWithinLimits(t *testing.T) {
 
 			assert.Equal(t, tt.wantCPURequest, vaultConfig.EnvCPURequest.String())
 			assert.Equal(t, tt.wantMemoryRequest, vaultConfig.EnvMemoryRequest.String())
+		})
+	}
+}
+
+func TestParseVaultConfig_RegistrySkipVerifyAnnotationNeedsOperatorOptIn(t *testing.T) {
+	tests := map[string]struct {
+		operatorAllows bool
+		want           bool
+	}{
+		"ignored without operator opt-in": {operatorAllows: false, want: false},
+		"applies with operator opt-in":    {operatorAllows: true, want: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			viper.Set("registry_allow_object_skip_verify", tt.operatorAllows)
+			t.Cleanup(viper.Reset)
+
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{common.RegistrySkipVerifyAnnotation: "true"},
+				},
+			}
+
+			config, err := parseVaultConfig(pod, &model.AdmissionReview{})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, config.RegistrySkipVerify)
+		})
+	}
+}
+
+func TestMutatePodWebhookToken(t *testing.T) {
+	agent := map[string]string{common.VaultAgentAnnotation: "true"}
+	tests := map[string]struct {
+		copyToPods  string
+		annotations map[string]string
+		wantInPod   bool
+	}{
+		"copied by default":                   {wantInPod: true},
+		"copied by default, agent":            {annotations: agent, wantInPod: true},
+		"not copied when switched off":        {copyToPods: "false"},
+		"not copied when switched off, agent": {copyToPods: "false", annotations: agent},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("VAULT_COPY_TOKEN_TO_PODS", tt.copyToPods)
+			viper.Set("vault_token", "webhook-token")
+			t.Cleanup(viper.Reset)
+			SetConfigDefaults()
+
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Annotations: tt.annotations},
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:    "app",
+						Image:   "myimage",
+						Command: []string{"/bin/bash"},
+						Env:     []corev1.EnvVar{{Name: "SECRET", Value: "vault:secret/data/app#key"}},
+					}},
+				},
+			}
+			vaultConfig, err := parseVaultConfig(pod, &model.AdmissionReview{})
+			require.NoError(t, err)
+			mw := &MutatingWebhook{
+				k8sClient: fake.NewClientset(),
+				registry:  &MockRegistry{},
+				logger:    slog.New(slog.DiscardHandler),
+			}
+
+			err = mw.MutatePod(t.Context(), pod, vaultConfig, false)
+			require.NoError(t, err)
+
+			mutatedPod, err := json.Marshal(pod)
+			require.NoError(t, err)
+			require.Contains(t, string(mutatedPod), "/vault/vault-env")
+			assert.Equal(t, tt.wantInPod, strings.Contains(string(mutatedPod), "webhook-token"))
 		})
 	}
 }

@@ -134,6 +134,10 @@ func main() {
 		slog.SetDefault(logger)
 	}
 
+	if viper.GetString("vault_token") != "" && viper.GetBool("vault_copy_token_to_pods") {
+		logger.Warn("VAULT_TOKEN is copied in plain text into every mutated pod, set VAULT_COPY_TOKEN_TO_PODS=false to keep it out of pods (this will become the default)")
+	}
+
 	k8sClient, err := newK8SClient()
 	if err != nil {
 		logger.Error(fmt.Errorf("error creating k8s client: %w", err).Error())

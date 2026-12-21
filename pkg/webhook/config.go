@@ -290,7 +290,7 @@ func parseVaultConfig(obj metav1.Object, ar *model.AdmissionReview) (VaultConfig
 	}
 
 	if val, ok := annotations[common.RegistrySkipVerifyAnnotation]; ok {
-		vaultConfig.RegistrySkipVerify, _ = strconv.ParseBool(val)
+		vaultConfig.RegistrySkipVerify = common.ResolveObjectSkipVerify(val, "registry_allow_object_skip_verify", "registry_skip_verify")
 	} else {
 		vaultConfig.RegistrySkipVerify, _ = strconv.ParseBool(viper.GetString("registry_skip_verify"))
 	}
@@ -455,7 +455,9 @@ func parseVaultConfig(obj metav1.Object, ar *model.AdmissionReview) (VaultConfig
 		vaultConfig.TransitBatchSize = viper.GetInt("transit_batch_size")
 	}
 
-	vaultConfig.Token = viper.GetString("vault_token")
+	if viper.GetBool("vault_copy_token_to_pods") {
+		vaultConfig.Token = viper.GetString("vault_token")
+	}
 
 	return vaultConfig, nil
 }
@@ -522,6 +524,8 @@ func SetConfigDefaults() {
 	viper.SetDefault("default_image_pull_secret_service_account", "")
 	viper.SetDefault("default_image_pull_secret_namespace", "")
 	viper.SetDefault("registry_skip_verify", "false")
+	viper.SetDefault("registry_allow_object_skip_verify", "false")
+	viper.SetDefault("registry_allow_local_addr", "false")
 	viper.SetDefault("enable_json_log", "false")
 	viper.SetDefault("log_level", "info")
 	viper.SetDefault("vault_agent_share_process_namespace", "")
@@ -531,6 +535,7 @@ func SetConfigDefaults() {
 	viper.SetDefault("VAULT_ENV_MEMORY_LIMIT", "")
 	viper.SetDefault("VAULT_ENV_LOG_SERVER", "")
 	viper.SetDefault("VAULT_NAMESPACE", "")
+	viper.SetDefault("vault_copy_token_to_pods", "true")
 
 	viper.AutomaticEnv()
 }

@@ -84,6 +84,8 @@ env: {}
   ## -- Object-annotation hardening
   # VAULT_ADDR_ALLOWLIST: "https://vault.prod.svc:8200,https://vault.dr.svc:8200"
   # VAULT_ALLOW_OBJECT_SKIP_VERIFY: "false"
+  # REGISTRY_ALLOW_OBJECT_SKIP_VERIFY: "false"
+  # REGISTRY_ALLOW_LOCAL_ADDR: "false"
   # VAULT_ALLOW_PRIVATE_ADDR: "false"
 
   ## -- Used when the pod that should get secret injected does not specify an imagePullSecret
@@ -96,6 +98,10 @@ env: {}
 
   ## -- Define the webhook's role in Vault used for authentication, if not defined individually in resources by annotations
   # VAULT_ROLE: ""
+
+  ## -- Keep the webhook's own VAULT_TOKEN out of mutated pods, which then log in with their own identity.
+  ## Copied by default, the default will change. The webhook keeps using VAULT_TOKEN for Secrets, ConfigMaps and custom resources.
+  # VAULT_COPY_TOKEN_TO_PODS: "false"
 
   ## -- Cpu requests and limits for init-containers vault-env and copy-vault-env
   # VAULT_ENV_CPU_REQUEST: ""

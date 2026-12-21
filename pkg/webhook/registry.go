@@ -19,9 +19,13 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
+	"syscall"
+	"time"
 
 	"emperror.dev/errors"
 	"github.com/google/go-containerregistry/pkg/authn/k8schain"
@@ -36,6 +40,19 @@ import (
 )
 
 var logger *slog.Logger
+
+var (
+	transport         = newTransport(false)
+	insecureTransport = newTransport(true)
+
+	nat64Prefix      = netip.MustParsePrefix("64:ff9b::/96")
+	metadataPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("fd00:ec2::/32"),      // AWS
+		netip.MustParsePrefix("fd20:ce::254/128"),   // GCP
+		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba Cloud
+		netip.MustParsePrefix("168.63.129.16/32"),   // Azure
+	}
+)
 
 func init() {
 	router := slogmulti.Router()
@@ -151,11 +168,18 @@ func (r *Registry) GetImageConfig(
 	}
 
 	imageConfig, err := getImageConfig(ctx, client, containerInfo, isDisabled)
-	if imageConfig != nil && allowToCache {
+	if err != nil {
+		// The cause can quote a response from a host the image reference chose, so it stays out of the admission response.
+		logger.Error("failed to fetch image config", slog.String("image", container.Image), slog.String("error", err.Error()))
+
+		return nil, errors.Errorf("failed to fetch the config of image %s, see the webhook logs for the cause", container.Image)
+	}
+
+	if allowToCache {
 		r.imageCache.Set(container.Image, imageConfig, cache.DefaultExpiration)
 	}
 
-	return imageConfig, err
+	return imageConfig, nil
 }
 
 // getImageConfig download image blob from registry
@@ -177,15 +201,15 @@ func getImageConfig(ctx context.Context, client kubernetes.Interface, container 
 		return nil, errors.Wrapf(err, "failed to create k8schain authentication, opts: %+v", chainOpts)
 	}
 
+	tr := transport
+	if registrySkipVerify {
+		tr = insecureTransport
+	}
+
 	options := []remote.Option{
 		remote.WithContext(ctx),
 		remote.WithAuthFromKeychain(authChain),
-	}
-
-	if registrySkipVerify {
-		tr := remote.DefaultTransport.(*http.Transport).Clone()
-		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
-		options = append(options, remote.WithTransport(tr))
+		remote.WithTransport(tr),
 	}
 
 	ref, err := name.ParseReference(container.Image)
@@ -232,6 +256,45 @@ func getImageConfig(ctx context.Context, client kubernetes.Interface, container 
 	}
 
 	return &configFile.Config, nil
+}
+
+func newTransport(skipVerify bool) *http.Transport {
+	tr := remote.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   denyLocalAddresses,
+	}).DialContext
+	if skipVerify {
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+	}
+
+	return tr
+}
+
+// denyLocalAddresses keeps image references away from loopback, link-local and cloud metadata endpoints.
+func denyLocalAddresses(_, address string, _ syscall.RawConn) error {
+	if viper.GetBool("registry_allow_local_addr") {
+		return nil
+	}
+
+	addrPort, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return errors.Wrap(err, "failed to parse registry address")
+	}
+
+	addr := addrPort.Addr().Unmap().WithZone("")
+	if nat64Prefix.Contains(addr) {
+		ipv6 := addr.As16()
+		addr = netip.AddrFrom4([4]byte(ipv6[12:]))
+	}
+
+	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() || addr.IsMulticast() ||
+		slices.ContainsFunc(metadataPrefixes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) }) {
+		return errors.Errorf("address %s is not allowed for registry lookups", addr)
+	}
+
+	return nil
 }
 
 // containerInfo keeps information retrieved from POD based container definition

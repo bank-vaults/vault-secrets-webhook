@@ -54,9 +54,10 @@ func (mw *MutatingWebhook) MutateConfigMap(ctx context.Context, configMap *corev
 	defer vaultClient.Close()
 
 	config := injector.Config{
-		TransitKeyID:     vaultConfig.TransitKeyID,
-		TransitPath:      vaultConfig.TransitPath,
-		TransitBatchSize: vaultConfig.TransitBatchSize,
+		TransitKeyID:        vaultConfig.TransitKeyID,
+		TransitPath:         vaultConfig.TransitPath,
+		TransitBatchSize:    vaultConfig.TransitBatchSize,
+		UntrustedReferences: true,
 	}
 	secretInjector := injector.NewSecretInjector(config, vaultClient, nil, logger)
 
