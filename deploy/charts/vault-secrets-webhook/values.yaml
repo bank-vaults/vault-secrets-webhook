@@ -109,7 +109,7 @@ env: {}
   # VAULT_ENV_LOG_SERVER: ""
 
 # -- Raw extra environment variables
-envRaw: {}
+envRaw: []
 
 # -- Containers to run before the webhook containers are started
 initContainers: []
@@ -259,9 +259,9 @@ namespaceSelector:
 
 # -- MatchConditions to use, allows for more complex selectors (K8s version 1.27+)
 # Check https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-matchconditions
-matchConditions: {}
+matchConditions: []
   # - name: 'example-exclude-resources-without-role'
-  #   expression: '"vault.security.banzaicloud.io/vault-role" in object.metadata.annotations' # Only match resources that have a vault-role annotation
+  #   expression: 'has(object.metadata.annotations) && "vault.security.banzaicloud.io/vault-role" in object.metadata.annotations' # Only match resources that have a vault-role annotation
 
 
 # -- Object selector to use, will limit webhook scope (K8s version 1.15+)
@@ -281,7 +281,7 @@ secrets:
   namespaceSelector: {}
   # -- MatchConditions to use, allows for more complex selectors (K8s version 1.27+)
   # Check https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-matchconditions
-  matchConditions: {}
+  matchConditions: []
 
 pods:
   # -- Object selector for secrets (overrides `objectSelector`); Requires K8s 1.15+
@@ -290,7 +290,7 @@ pods:
   namespaceSelector: {}
   # -- MatchConditions to use, allows for more complex selectors (K8s version 1.27+)
   # Check https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-matchconditions
-  matchConditions: {}
+  matchConditions: []
 
 configMaps:
   # -- Object selector for secrets (overrides `objectSelector`); Requires K8s 1.15+
@@ -299,7 +299,7 @@ configMaps:
   namespaceSelector: {}
   # -- MatchConditions to use, allows for more complex selectors (K8s version 1.27+)
   # Check https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-matchconditions
-  matchConditions: {}
+  matchConditions: []
 
 customResources:
   # -- Object selector for secrets (overrides `objectSelector`); Requires K8s 1.15+
@@ -308,7 +308,7 @@ customResources:
   namespaceSelector: {}
   # -- MatchConditions to use, allows for more complex selectors (K8s version 1.27+)
   # Check https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-matchconditions
-  matchConditions: {}
+  matchConditions: []
 
 podDisruptionBudget:
   # -- Enables PodDisruptionBudget

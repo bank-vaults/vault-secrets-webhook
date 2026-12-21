@@ -22,6 +22,8 @@ import (
 
 	cmp "github.com/google/go-cmp/cmp"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -2026,6 +2028,49 @@ func Test_mutatingWebhook_mutatePod(t *testing.T) {
 
 			if !cmp.Equal(ttp.args.pod, ttp.wantedPod) {
 				t.Errorf("MutatingWebhook.MutatePod() = diff %v", cmp.Diff(ttp.args.pod, ttp.wantedPod))
+			}
+		})
+	}
+}
+
+func Test_mutatingWebhook_mutatePod_generatedAgentConfigMountsExistingVolumes(t *testing.T) {
+	tests := map[string]VaultConfig{
+		"agent":           {UseAgent: true},
+		"consul template": {CtConfigMap: "config-map-test"},
+	}
+
+	for name, vaultConfig := range tests {
+		t.Run(name, func(t *testing.T) {
+			pod := &corev1.Pod{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{
+						Name:         "app",
+						Image:        "myimage",
+						Command:      []string{"/bin/bash"},
+						Env:          []corev1.EnvVar{{Name: "SECRET", Value: "vault:secret/data/app#key"}},
+						VolumeMounts: []corev1.VolumeMount{{Name: "kube-api-access", MountPath: "/var/run/secrets/kubernetes.io/serviceaccount"}},
+					}},
+					Volumes: []corev1.Volume{{Name: "kube-api-access"}},
+				},
+			}
+			vaultConfig.ServiceAccountTokenVolumeName = "/var/run/secrets/kubernetes.io/serviceaccount"
+			mw := &MutatingWebhook{
+				k8sClient: fake.NewClientset(),
+				registry:  &MockRegistry{},
+				logger:    slog.Default(),
+			}
+
+			err := mw.MutatePod(t.Context(), pod, vaultConfig, false)
+			require.NoError(t, err)
+
+			volumeNames := []string{}
+			for _, volume := range pod.Spec.Volumes {
+				volumeNames = append(volumeNames, volume.Name)
+			}
+			for _, container := range append(pod.Spec.InitContainers, pod.Spec.Containers...) {
+				for _, mount := range container.VolumeMounts {
+					assert.Contains(t, volumeNames, mount.Name, "container %s mounts a volume the pod does not define", container.Name)
+				}
 			}
 		})
 	}
