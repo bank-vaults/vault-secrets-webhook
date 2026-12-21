@@ -696,7 +696,7 @@ func getInitContainers(originalContainers []corev1.Container, podSecurityContext
 			MountPath: "/vault/agent/",
 		})
 
-		if vaultConfig.CtConfigMap == "" {
+		if vaultConfig.CtConfigMap == "" && vaultConfig.AgentConfigMap != "" {
 			containerVolMounts = append(containerVolMounts, corev1.VolumeMount{
 				Name:      "agent-secrets",
 				MountPath: vaultConfig.ConfigfilePath,
