@@ -1,0 +1,77 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: vaultinjectionprofiles.vault.security.bank-vaults.io
+spec:
+  group: vault.security.bank-vaults.io
+  names:
+    kind: VaultInjectionProfile
+    listKind: VaultInjectionProfileList
+    plural: vaultinjectionprofiles
+    singular: vaultinjectionprofile
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: VaultInjectionProfile selects defaults for vault-env injection
+          in a namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VaultInjectionProfileSpec is managed by the platform. Vault
+              policies enforce access.
+            properties:
+              paths:
+                description: Paths lists unversioned KV v2 data paths imported into
+                  the environment.
+                items:
+                  maxLength: 512
+                  pattern: ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*/data/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$
+                  type: string
+                  x-kubernetes-validations:
+                  - message: use exactly one data segment
+                    rule: self.split('/').filter(s, s == 'data').size() == 1
+                maxItems: 100
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              role:
+                description: Role names the Kubernetes auth role in Vault.
+                maxLength: 253
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+              serviceAccountName:
+                description: ServiceAccountName must match the Pod's ServiceAccount.
+                maxLength: 253
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+            required:
+            - paths
+            - role
+            - serviceAccountName
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

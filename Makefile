@@ -179,3 +179,7 @@ bin/helm-docs:
 	@mkdir -p bin
 	curl -L https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_$(shell uname)_x86_64.tar.gz | tar -zOxf - helm-docs > ./bin/helm-docs
 	@chmod +x bin/helm-docs
+
+.PHONY: generate-profiles
+generate-profiles: ## Generate the injection profile CRD shipped with Helm
+	go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.22.0 crd paths=./api/v1alpha1 output:crd:dir=deploy/charts/vault-secrets-webhook/crds

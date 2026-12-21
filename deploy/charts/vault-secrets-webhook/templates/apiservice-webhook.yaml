@@ -1,3 +1,6 @@
+{{- if and .Values.injectionProfiles.enabled (not (semverCompare ">=1.30-0" (include "vault-secrets-webhook.capabilities.kubeVersion" .))) }}
+{{- fail "injectionProfiles.enabled requires Kubernetes 1.30+ for matchConditions" }}
+{{- end }}
 {{- $tlsCrt := "" }}
 {{- $tlsKey := "" }}
 {{- $caCrt := "" }}
@@ -131,7 +134,13 @@ metadata:
     cert-manager.io/inject-ca-from: "{{ .Release.Namespace }}/{{ .Values.certificate.servingCertificate }}"
 {{- end }}
 webhooks:
-- name: pods.{{ template "vault-secrets-webhook.name" . }}.admission.banzaicloud.com
+{{- $entries := list "pods" }}
+{{- if .Values.injectionProfiles.enabled }}
+{{- $entries = append $entries "profiled-pods" }}
+{{- end }}
+{{- range $entry := $entries }}
+{{- with $ }}
+- name: {{ $entry }}.{{ template "vault-secrets-webhook.name" . }}.admission.banzaicloud.com
   {{- if semverCompare ">=1.14-0" (include "vault-secrets-webhook.capabilities.kubeVersion" .) }}
   {{- with .Values.reinvocationPolicy }}
   reinvocationPolicy: {{ . }}
@@ -162,9 +171,15 @@ webhooks:
     - "*"
     resources:
     - pods
-  failurePolicy: {{ .Values.podsFailurePolicy }}
-  {{- if $podsMatchConditions }}
-  matchConditions: {{ toYaml $podsMatchConditions | nindent 2 }}
+  failurePolicy: {{ ternary "Fail" .Values.podsFailurePolicy (eq $entry "profiled-pods") }}
+  {{- $conditions := default (list) $podsMatchConditions }}
+  {{- if .Values.injectionProfiles.enabled }}
+  {{- $selected := "(has(object.metadata.annotations) && 'vault.security.bank-vaults.io/injection-profile' in object.metadata.annotations)" }}
+  {{- $expression := ternary $selected (printf "!%s" $selected) (eq $entry "profiled-pods") }}
+  {{- $conditions = append $conditions (dict "name" "bank-vaults-profile-selection" "expression" $expression) }}
+  {{- end }}
+  {{- with $conditions }}
+  matchConditions: {{ toYaml . | nindent 2 }}
   {{- end }}
   namespaceSelector:
   {{- if $podsNamespaceSelector.matchLabels }}
@@ -198,6 +213,8 @@ webhooks:
 {{- end }}
 {{- if semverCompare ">=1.12-0" (include "vault-secrets-webhook.capabilities.kubeVersion" .) }}
   sideEffects: {{ .Values.apiSideEffectValue }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if .Values.secretsMutation }}
 - name: secrets.{{ template "vault-secrets-webhook.name" . }}.admission.banzaicloud.com

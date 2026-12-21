@@ -65,6 +65,14 @@ jobs:
       - name: Test
         run: make test
 
+      - name: Verify the profile CRD and Pod admission
+        run: |
+          make generate-profiles
+          test -z "$(git status --porcelain -- deploy/charts/vault-secrets-webhook/crds)"
+          KUBEBUILDER_ASSETS="$(go run sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.1 use -p path 1.35.0)"
+          export KUBEBUILDER_ASSETS
+          go test -tags integration -run '^TestNamespacedProfileAdmission$' .
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

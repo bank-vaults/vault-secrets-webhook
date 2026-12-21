@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -28,11 +29,13 @@ import (
 	slogmulti "github.com/samber/slog-multi"
 	whhttp "github.com/slok/kubewebhook/v2/pkg/http"
 	whmetrics "github.com/slok/kubewebhook/v2/pkg/metrics/prometheus"
+	"github.com/slok/kubewebhook/v2/pkg/model"
 	whwebhook "github.com/slok/kubewebhook/v2/pkg/webhook"
 	"github.com/slok/kubewebhook/v2/pkg/webhook/mutating"
 	"github.com/spf13/viper"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	_ "k8s.io/client-go/plugin/pkg/client/auth/gcp"
 	kubernetesConfig "sigs.k8s.io/controller-runtime/pkg/client/config"
@@ -44,17 +47,21 @@ func init() {
 	webhook.SetConfigDefaults()
 }
 
-func newK8SClient() (kubernetes.Interface, error) {
-	kubeConfig, err := kubernetesConfig.GetConfig()
-	if err != nil {
-		return nil, err
-	}
-
-	return kubernetes.NewForConfig(kubeConfig)
-}
-
 func healthzHandler(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
+}
+
+// The mutator API only supports patches and errors. Convert caller mistakes
+// into an AdmissionReview denial before the HTTP handler treats them as a 500.
+type profileAdmission struct{ whwebhook.Webhook }
+
+func (w profileAdmission) Review(ctx context.Context, ar model.AdmissionReview) (model.AdmissionResponse, error) {
+	response, err := w.Webhook.Review(ctx, ar)
+	var denial *webhook.ProfileDenial
+	if errors.As(err, &denial) {
+		return &model.ValidatingAdmissionResponse{ID: ar.ID, Allowed: false, Message: denial.Error()}, nil
+	}
+	return response, err
 }
 
 func handlerFor(config mutating.WebhookConfig, recorder whwebhook.MetricsRecorder) http.Handler {
@@ -63,7 +70,7 @@ func handlerFor(config mutating.WebhookConfig, recorder whwebhook.MetricsRecorde
 		panic("error creating webhook: " + err.Error())
 	}
 
-	wh = whwebhook.NewMeasuredWebhook(recorder, wh)
+	wh = whwebhook.NewMeasuredWebhook(recorder, profileAdmission{wh})
 
 	return whhttp.MustHandlerFor(whhttp.HandlerConfig{Webhook: wh, Logger: config.Logger})
 }
@@ -134,7 +141,12 @@ func main() {
 		slog.SetDefault(logger)
 	}
 
-	k8sClient, err := newK8SClient()
+	kubeConfig, err := kubernetesConfig.GetConfig()
+	if err != nil {
+		logger.Error("cannot load Kubernetes configuration", "error", err)
+		os.Exit(1)
+	}
+	k8sClient, err := kubernetes.NewForConfig(kubeConfig)
 	if err != nil {
 		logger.Error(fmt.Errorf("error creating k8s client: %w", err).Error())
 		os.Exit(1)
@@ -146,6 +158,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	if viper.GetBool("injection_profiles_enabled") {
+		profileClient, err := dynamic.NewForConfig(kubeConfig)
+		if err != nil {
+			logger.Error("cannot initialize profile client", "error", err)
+			os.Exit(1)
+		}
+		mutatingWebhook.EnableInjectionProfiles(profileClient)
+	}
 	whLogger := webhook.NewWhLogger(logger)
 
 	mutator := webhook.ErrorLoggerMutator(mutatingWebhook.VaultSecretsMutator, whLogger)
