@@ -21,8 +21,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
-	"text/template"
 
 	"emperror.dev/errors"
 	injector "github.com/bank-vaults/vault-sdk/injector/vault"
@@ -60,22 +58,16 @@ func (mw *MutatingWebhook) VaultSecretsMutator(ctx context.Context, ar *model.Ad
 		return &mutating.MutatorResult{}, nil
 	}
 
-	// parse resulting vaultConfig.Role as potential template with fields of vaultConfig
-	tmpl, err := template.New("vaultRole").Option("missingkey=error").Parse(vaultConfig.Role)
-	if err != nil {
-		return &mutating.MutatorResult{}, errors.Wrap(err, "error parsing vault_role")
-	}
-	var vRoleBuf strings.Builder
-	if err = tmpl.Execute(&vRoleBuf, map[string]string{
+	vaultConfig.Role, err = common.RenderRole(vaultConfig.Role, map[string]string{
 		"authmethod":     vaultConfig.AuthMethod,
 		"name":           obj.GetName(),
 		"namespace":      vaultConfig.ObjectNamespace,
 		"path":           vaultConfig.Path,
 		"serviceaccount": vaultConfig.VaultServiceAccount,
-	}); err != nil {
+	})
+	if err != nil {
 		return &mutating.MutatorResult{}, errors.Wrap(err, "error templating vault_role")
 	}
-	vaultConfig.Role = vRoleBuf.String()
 	mw.logger.Debug(fmt.Sprintf("vaultConfig.Role = '%s'", vaultConfig.Role))
 
 	switch v := obj.(type) {
