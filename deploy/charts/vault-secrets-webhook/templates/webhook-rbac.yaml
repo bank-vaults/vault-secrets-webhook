@@ -30,22 +30,12 @@ rules:
       - configmaps
     verbs:
       - "get"
-    {{- if .Values.secretsMutation }}
-      - "update"
-    {{- end }}
   - apiGroups:
       - ""
     resources:
       - serviceaccounts
     verbs:
       - "get"
-  - apiGroups:
-      - ""
-    resources:
-      - configmaps
-    verbs:
-      - "create"
-      - "update"
   - apiGroups:
       - ""
     resources:
