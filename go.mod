@@ -4,7 +4,7 @@ go 1.27.1
 
 require (
 	emperror.dev/errors v0.8.1
-	github.com/bank-vaults/vault-sdk v0.13.0
+	github.com/bank-vaults/vault-sdk v0.13.1
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/google/go-cmp v0.7.0
 	github.com/google/go-containerregistry v0.22.1

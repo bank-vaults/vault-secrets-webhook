@@ -17,7 +17,6 @@ package webhook
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"emperror.dev/errors"
 	injector "github.com/bank-vaults/vault-sdk/injector/vault"
@@ -92,23 +91,13 @@ func traverseObject(ctx context.Context, o interface{}, secretInjector *injector
 	for e := range iterator {
 		switch s := e.Get().(type) {
 		case string:
-			if common.HasVaultPrefix(s) {
+			if common.HasVaultPrefix(s) || injector.HasInlineVaultDelimiters(s) {
 				dataFromVault, err := secretInjector.GetDataFromVaultWithContext(ctx, map[string]string{"data": s})
 				if err != nil {
 					return err
 				}
 
 				e.Set(dataFromVault["data"])
-			} else if injector.HasInlineVaultDelimiters(s) {
-				dataFromVault := s
-				for _, vaultSecretReference := range injector.FindInlineVaultDelimiters(s) {
-					mapData, err := secretInjector.GetDataFromVaultWithContext(ctx, map[string]string{"data": vaultSecretReference[1]})
-					if err != nil {
-						return err
-					}
-					dataFromVault = strings.ReplaceAll(dataFromVault, vaultSecretReference[0], mapData["data"])
-				}
-				e.Set(dataFromVault)
 			}
 		case map[string]interface{}, []interface{}:
 			err := traverseObject(ctx, e.Get(), secretInjector)

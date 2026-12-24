@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/slok/kubewebhook/v2/pkg/model"
@@ -31,6 +32,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/bank-vaults/vault-secrets-webhook/pkg/common"
 )
 
 const (
@@ -59,6 +62,8 @@ func newWebhookWithFakeVault(t *testing.T) (*MutatingWebhook, string) {
 			_, _ = fmt.Fprintf(w, `{"auth":{"client_token":%q}}`, webhookVaultToken)
 		case "/v1/secret/data/tenant":
 			_, _ = fmt.Fprint(w, `{"data":{"data":{"password":"secret"},"metadata":{}}}`)
+		case "/v1/secret/data/large":
+			_, _ = fmt.Fprintf(w, `{"data":{"data":{"value":%q},"metadata":{}}}`, strings.Repeat("x", 1<<20))
 		case "/v1/auth/token/lookup-self":
 			_, _ = fmt.Fprintf(w, `{"data":{"accessor":"accessor","id":%q}}`, r.Header.Get("X-Vault-Token"))
 		default:
@@ -111,6 +116,11 @@ func TestVaultSecretsMutator_ObjectReferencesCannotReachTheWebhook(t *testing.T)
 			reference: "vault:auth/token/lookup-self#id",
 			wantErr:   "exposes the client token to untrusted references",
 		},
+		"template value that contains itself": {
+			key:       "KEY",
+			reference: `vault:secret/data/tenant#${ $d := dict }${ $_ := set $d "a" $d }${ $d }`,
+			wantErr:   "nested too deeply",
+		},
 	}
 
 	for name, tt := range tests {
@@ -152,4 +162,45 @@ func TestVaultSecretsMutator_ObjectReferencesResolveSecretData(t *testing.T) {
 	_, err := mutatingWebhook.VaultSecretsMutator(t.Context(), &model.AdmissionReview{Namespace: "tenant"}, secret)
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]byte{"KEY": []byte("secret"), "TEMPLATE": []byte("SECRET")}, secret.Data)
+}
+
+func TestInlineReferencesInCustomResource(t *testing.T) {
+	mutatingWebhook, _ := newWebhookWithFakeVault(t)
+
+	tests := map[string]struct{ value, want, wantErr string }{
+		"resolves":      {value: "user:${vault:secret/data/tenant#password}@${vault:secret/data/tenant#${.password | upper}}", want: "user:secret@SECRET"},
+		"limits copies": {value: strings.Repeat("${vault:secret/data/large#value}", 20), wantErr: "untrusted references need too much time or memory"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			object := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "example.com/v1",
+				"kind":       "Thing",
+				"metadata":   map[string]interface{}{"name": "object", "namespace": "tenant"},
+				"spec":       map[string]interface{}{"key": tt.value},
+			}}
+
+			_, err := mutatingWebhook.VaultSecretsMutator(t.Context(), &model.AdmissionReview{Namespace: "tenant"}, object)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, map[string]interface{}{"key": tt.want}, object.Object["spec"])
+		})
+	}
+}
+
+func TestVaultSecretsMutator_RejectsLoopsInRole(t *testing.T) {
+	mutatingWebhook, _ := newWebhookWithFakeVault(t)
+
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name:        "object",
+		Namespace:   "tenant",
+		Annotations: map[string]string{common.VaultRoleAnnotation: "{{ range 3 }}x{{ end }}"},
+	}}
+
+	_, err := mutatingWebhook.VaultSecretsMutator(t.Context(), &model.AdmissionReview{Namespace: "tenant"}, pod)
+	require.ErrorContains(t, err, "error templating vault_role")
 }
