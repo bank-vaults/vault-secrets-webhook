@@ -68,11 +68,12 @@ func handlerFor(config mutating.WebhookConfig, recorder whwebhook.MetricsRecorde
 	return whhttp.MustHandlerFor(whhttp.HandlerConfig{Webhook: wh, Logger: config.Logger})
 }
 
-func newHTTPServer(tlsCertFile string, tlsPrivateKeyFile string, listenAddress string, mux *http.ServeMux) *http.Server {
+func newHTTPServer(tlsCertFile string, tlsPrivateKeyFile string, tlsClientCAFile string, listenAddress string, mux *http.ServeMux) *http.Server {
 	reloader, err := NewCertificateReloader(tlsCertFile, tlsPrivateKeyFile)
 	if err != nil {
 		panic("error loading tls certificate: " + err.Error())
 	}
+
 	srv := &http.Server{
 		Addr:    listenAddress,
 		Handler: mux,
@@ -80,6 +81,18 @@ func newHTTPServer(tlsCertFile string, tlsPrivateKeyFile string, listenAddress s
 			GetCertificate: reloader.GetCertificateFunc(),
 		},
 	}
+
+	if tlsClientCAFile != "" {
+		clientCAs, err := loadClientCAs(tlsClientCAFile)
+		if err != nil {
+			panic("error loading client CA: " + err.Error())
+		}
+
+		srv.Handler = requireClientCert(mux)
+		srv.TLSConfig.ClientCAs = clientCAs
+		srv.TLSConfig.ClientAuth = tls.VerifyClientCertIfGiven
+	}
+
 	return srv
 }
 
@@ -179,6 +192,11 @@ func main() {
 	listenAddress := viper.GetString("listen_address")
 	tlsCertFile := viper.GetString("tls_cert_file")
 	tlsPrivateKeyFile := viper.GetString("tls_private_key_file")
+	tlsClientCAFile := viper.GetString("tls_client_ca_file")
+
+	if tlsClientCAFile == "" {
+		logger.Warn("callers are not authenticated: anyone who can reach the webhook can read the secrets it has access to, set TLS_CLIENT_CA_FILE or restrict network access to the API server")
+	}
 
 	if len(telemetryAddress) > 0 {
 		// Serving metrics without TLS on separated address
@@ -188,10 +206,15 @@ func main() {
 	}
 
 	if tlsCertFile == "" && tlsPrivateKeyFile == "" {
+		if tlsClientCAFile != "" {
+			logger.Error("TLS_CLIENT_CA_FILE requires TLS_CERT_FILE and TLS_PRIVATE_KEY_FILE")
+			os.Exit(1)
+		}
+
 		logger.Info(fmt.Sprintf("Listening on http://%s", listenAddress))
 		err = http.ListenAndServe(listenAddress, mux)
 	} else {
-		srv := newHTTPServer(tlsCertFile, tlsPrivateKeyFile, listenAddress, mux)
+		srv := newHTTPServer(tlsCertFile, tlsPrivateKeyFile, tlsClientCAFile, listenAddress, mux)
 		logger.Info(fmt.Sprintf("Listening on https://%s", listenAddress))
 		err = srv.ListenAndServeTLS("", "")
 	}

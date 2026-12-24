@@ -515,6 +515,7 @@ func SetConfigDefaults() {
 	viper.SetDefault("mutate_configmap", "false")
 	viper.SetDefault("tls_cert_file", "")
 	viper.SetDefault("tls_private_key_file", "")
+	viper.SetDefault("tls_client_ca_file", "")
 	viper.SetDefault("listen_address", ":8443")
 	viper.SetDefault("telemetry_listen_address", "")
 	viper.SetDefault("transit_key_id", "")

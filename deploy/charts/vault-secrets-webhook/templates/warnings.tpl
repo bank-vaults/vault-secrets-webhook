@@ -11,3 +11,12 @@
   {{ fail "When webhookClientConfig.useUrl=true webhookClientConfig.url should be set and not empty "}}
 {{- end }}
 {{- end }}
+
+{{- if .Values.networkPolicy.enabled }}
+{{- if not .Values.networkPolicy.from }}
+  {{ fail "When networkPolicy.enabled=true networkPolicy.from should list the sources of the API server" }}
+{{- end }}
+{{- if .Values.hostNetwork }}
+  {{ fail "networkPolicy.enabled=true does not protect pods with hostNetwork=true" }}
+{{- end }}
+{{- end }}

@@ -82,6 +82,73 @@ For security reasons, the `runAsUser` must be in the range between 1000570000 an
 helm upgrade --namespace vswh --install vswh oci://ghcr.io/bank-vaults/helm-charts/vault-secrets-webhook --set-string securityContext.runAsUser="" --create-namespace
 ```
 
+### Restricting who can call the webhook
+
+The webhook answers admission requests with secret values. By default it does not check who sends them, so anyone who can reach its port can read the secrets it has access to.
+Set up at least one of the following, preferably both. They are off by default because they depend on how your cluster is configured.
+
+**Test your setup before relying on it.** With the default `Ignore` failure policy, objects are admitted without their secrets, and without an error, if the API server cannot reach the webhook or is rejected by it.
+
+#### Client certificate
+
+Create a CA only for this purpose, and issue a client certificate from it (with the `clientAuth` extended key usage) for the API server.
+Do not use the CA of the cluster: every kubelet has a certificate from it, and users may have one too.
+
+Store the CA certificate in a Secret in the namespace of the webhook, under the `ca.crt` key, and reference it:
+
+```yaml
+clientAuth:
+  caSecretName: webhook-client-ca
+```
+
+Restart the webhook if you change the CA.
+
+Then make the API server send the certificate, by starting it with `--admission-control-config-file` pointing to a file like this:
+
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: MutatingAdmissionWebhook
+    configuration:
+      apiVersion: apiserver.config.k8s.io/v1
+      kind: WebhookAdmissionConfiguration
+      kubeConfigFile: /etc/kubernetes/admission/kubeconfig.yaml
+```
+
+The `name` in the kubeconfig has to match the DNS name of the webhook service. If you use `webhookClientConfig.useUrl`, it has to match the host in the URL instead, including the port if it is not 443.
+
+```yaml
+apiVersion: v1
+kind: Config
+users:
+  - name: <service>.<namespace>.svc
+    user:
+      client-certificate: /etc/kubernetes/admission/client.crt
+      client-key: /etc/kubernetes/admission/client.key
+```
+
+Configure the API server first, then set `clientAuth.caSecretName`.
+
+Client certificates do not work through an ingress that terminates TLS. Many managed Kubernetes services do not let you change the flags of the API server, use a network policy there.
+
+#### Network policy
+
+Your network plugin has to support network policies. The address of the API server depends on the cluster and on the network plugin: it is usually the address of the control plane nodes. List all of them.
+With Cilium, `ipBlock` does not match nodes by default, see `policyCIDRMatchMode` in the Cilium documentation.
+
+```yaml
+networkPolicy:
+  enabled: true
+  from:
+    - ipBlock:
+        cidr: 10.0.0.10/32
+```
+
+A network policy does not protect a webhook that is exposed through an ingress, a load balancer or a node port: the policy has to allow the proxy, which forwards requests from anyone.
+
+Metrics are served on the same port as the webhook by default. To let Prometheus reach only the metrics, serve them on a separate port with the `TELEMETRY_LISTEN_ADDRESS` environment variable, set `metrics.port` to that port and `metrics.serviceMonitor.scheme` to `http`, and allow the port in `networkPolicy.extraIngress`.
+
 ### About GKE Private Clusters
 
 When Google configures the control plane for private clusters, they automatically configure VPC peering between your Kubernetes cluster’s network in a separate Google managed project.
@@ -107,6 +174,10 @@ The following table lists the configurable parameters of the Helm chart.
 | `certificate.extraAltNames` | list | `[]` | Use extra names if you want to use the webhook via an ingress or a loadbalancer |
 | `certificate.caLifespan` | int | `3650` | The number of days from the creation of the CA certificate until it expires |
 | `certificate.certLifespan` | int | `365` | The number of days from the creation of the TLS certificate until it expires |
+| `clientAuth.caSecretName` | string | `""` | Secret with a `ca.crt` key. If set, only callers with a client certificate from this CA can use the webhook. The API server has to be configured to send one, see "Restricting who can call the webhook" |
+| `networkPolicy.enabled` | bool | `false` | Create a NetworkPolicy that only lets `networkPolicy.from` reach the webhook |
+| `networkPolicy.from` | list | `[]` | NetworkPolicy peers of the API server (required if enabled) |
+| `networkPolicy.extraIngress` | list | `[]` | Additional ingress rules, e.g. for Prometheus if metrics are served on a separate port |
 | `image.repository` | string | `"ghcr.io/bank-vaults/vault-secrets-webhook"` | Container image repo that contains the admission server |
 | `image.tag` | string | `""` | Container image tag |
 | `image.pullPolicy` | string | `"IfNotPresent"` | Container image pull policy |

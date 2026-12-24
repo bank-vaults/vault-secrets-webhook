@@ -32,6 +32,21 @@ certificate:
   # -- The number of days from the creation of the TLS certificate until it expires
   certLifespan: 365
 
+clientAuth:
+  # -- Secret with a `ca.crt` key. If set, only callers with a client certificate from this CA can use the webhook.
+  # The API server has to be configured to send one, see "Restricting who can call the webhook"
+  caSecretName: ""
+
+networkPolicy:
+  # -- Create a NetworkPolicy that only lets `networkPolicy.from` reach the webhook
+  enabled: false
+  # -- NetworkPolicy peers of the API server (required if enabled)
+  from: []
+    # - ipBlock:
+    #     cidr: 10.0.0.10/32
+  # -- Additional ingress rules, e.g. for Prometheus if metrics are served on a separate port
+  extraIngress: []
+
 image:
   # -- Container image repo that contains the admission server
   repository: ghcr.io/bank-vaults/vault-secrets-webhook
